@@ -104,9 +104,9 @@ export function HomeSection({
     },
     {
       symbol: "SWEETS",
-      titleEn: "Ghee Sweets",
+      titleEn: "Traditional Sweets",
       titleTe: "సాంప్రదాయ స్వీట్స్",
-      titleHi: "शुद्ध घी मिठाइयां",
+      titleHi: "पारंपरिक मिठाइयां",
       desc: "Layered delicacies",
       image: "https://www.shutterstock.com/image-photo/balushahi-makhan-bada-indian-sweet-260nw-1076800412.jpg"
     },

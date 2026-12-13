@@ -6,6 +6,9 @@ export interface Product {
   description: string;
   isAvailable: boolean;
   estimatedDays?: number; // Estimated preparation time to dispatch if out of stock
+  imageUrl?: string; // Custom uploaded photo (compressed data URL) or external image URL
+  isDeleted?: boolean; // Soft-delete flag so built-in items stay hidden across restarts
+  updatedAt?: string;
 }
 
 export interface OrderItem {

@@ -2,12 +2,41 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
 
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Bootstrapped owner/manager accounts
+    function isManager() {
+      return isVerifiedEmail() && (
+        request.auth.token.email == 'gudla.chandini2007@gmail.com' ||
+        request.auth.token.email == 'thukuntlamanojrao@gmail.com'
+      );
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidString(val, minLen, maxLen) {
@@ -18,33 +47,58 @@ service cloud.firestore {
       return val is number && val >= minVal && val <= maxVal;
     }
 
-    // Products collection: public read, authenticated or admin write
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'price', 'description', 'isAvailable'])
+        && data.keys().hasOnly([
+          'id', 'name', 'category', 'price', 'description', 'isAvailable',
+          'estimatedDays', 'imageUrl', 'isDeleted', 'updatedAt'
+        ])
+        && isValidString(data.id, 1, 128)
+        && isValidString(data.name, 1, 120)
+        && isValidString(data.category, 1, 40)
+        && isValidNumber(data.price, 0, 100000)
+        && isValidString(data.description, 0, 1000)
+        && data.isAvailable is bool
+        && (!('estimatedDays' in data) || isValidNumber(data.estimatedDays, 0, 60))
+        && (!('imageUrl' in data) || isValidString(data.imageUrl, 1, 350000))
+        && (!('isDeleted' in data) || data.isDeleted is bool)
+        && (!('updatedAt' in data) || isValidString(data.updatedAt, 1, 64));
+    }
+
+    // Products collection: public read for menu catalog, manager-only validated writes
     match /products/{productId} {
       allow read: if true;
-      allow write: if isSignedIn();
+      allow create, update: if isManager() && isValidId(productId) && isValidProduct(incoming()) && incoming().id == productId;
+      allow delete: if isManager() && isValidId(productId);
     }
 
-    // Reviews collection: public read, validated create
+    // Reviews collection: public read, validated customer create, manager-only moderation
     match /reviews/{reviewId} {
       allow read: if true;
-      allow create: if isValidString(request.resource.data.customerName, 1, 100)
-                    && isValidString(request.resource.data.text, 1, 1000)
-                    && isValidNumber(request.resource.data.rating, 1, 5);
-      allow update, delete: if isSignedIn();
+      allow create: if isValidId(reviewId)
+                    && isValidString(incoming().customerName, 1, 100)
+                    && isValidString(incoming().text, 1, 1000)
+                    && isValidNumber(incoming().rating, 1, 5);
+      allow update, delete: if isManager() && isValidId(reviewId);
     }
 
-    // Orders collection: customer can create and read their order
+    // Orders collection: validated create, read for tracking/manager, manager or owner-cancel updates
     match /orders/{orderId} {
-      allow create: if isValidString(request.resource.data.customerName, 1, 100)
-                    && isValidString(request.resource.data.phone, 5, 20)
-                    && isValidNumber(request.resource.data.total, 0, 100000);
+      allow create: if isValidId(orderId)
+                    && isValidString(incoming().customerName, 1, 100)
+                    && isValidString(incoming().phone, 5, 25)
+                    && isValidNumber(incoming().total, 0, 500000);
       allow read: if true;
-      allow update, delete: if isSignedIn();
+      allow update: if isValidId(orderId) && (
+        isManager() ||
+        (isSignedIn() && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason']))
+      );
+      allow delete: if isManager() && isValidId(orderId);
     }
 
-    // Users collection: user owns their data
+    // Users collection: strict owner isolation
     match /users/{userId} {
-      allow read, write: if isOwner(userId);
+      allow read, write: if isValidId(userId) && isOwner(userId);
     }
   }
 }

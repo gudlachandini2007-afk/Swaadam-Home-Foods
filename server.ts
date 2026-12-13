@@ -9,7 +9,7 @@ const PORT = 3000;
 const DB_FILE = path.join(process.cwd(), "db.json");
 
 // Middleware
-app.use(express.json());
+app.use(express.json({ limit: "5mb" }));
 
 // Initialize default DB if not exists
 const defaultProducts: Product[] = [
@@ -469,7 +469,7 @@ const saveDB = (data: any) => {
 // Endpoints
 app.get("/api/menu", (req, res) => {
   const db = loadDB();
-  res.json(db.products);
+  res.json((db.products || []).filter((p: Product) => !p.isDeleted));
 });
 
 app.put("/api/menu/:id", (req, res) => {
@@ -484,12 +484,37 @@ app.put("/api/menu/:id", (req, res) => {
     }
     if (updatedItem.estimatedDays !== undefined && updatedItem.estimatedDays !== null && updatedItem.estimatedDays !== "") {
       updatedItem.estimatedDays = Number(updatedItem.estimatedDays);
+    } else if (updatedItem.estimatedDays === "" || updatedItem.estimatedDays === null) {
+      delete updatedItem.estimatedDays;
     }
-    db.products[index] = { ...db.products[index], ...updatedItem };
+    db.products[index] = {
+      ...db.products[index],
+      ...updatedItem,
+      updatedAt: new Date().toISOString(),
+    };
     saveDB(db);
     res.json({ success: true, product: db.products[index] });
   } else {
-    res.status(404).json({ error: "Product not found" });
+    // Allow upserting a cloud-synced product if local db.json was reset
+    if (updatedItem && updatedItem.name && updatedItem.category) {
+      const upserted: Product = {
+        id,
+        name: updatedItem.name,
+        category: updatedItem.category,
+        price: Number(updatedItem.price) || 0,
+        description: updatedItem.description || "Fresh homecooked delicacy",
+        isAvailable: updatedItem.isAvailable !== false,
+        ...(updatedItem.estimatedDays ? { estimatedDays: Number(updatedItem.estimatedDays) } : {}),
+        ...(updatedItem.imageUrl ? { imageUrl: updatedItem.imageUrl } : {}),
+        ...(updatedItem.isDeleted ? { isDeleted: true } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      db.products.push(upserted);
+      saveDB(db);
+      res.json({ success: true, product: upserted });
+    } else {
+      res.status(404).json({ error: "Product not found" });
+    }
   }
 });
 
@@ -497,8 +522,7 @@ app.post("/api/menu", (req, res) => {
   const newItem = req.body;
   const db = loadDB();
   
-  // Assign simple unique ID
-  const newID = "item_" + Date.now();
+  const newID = newItem.id || "item_" + Date.now();
   const product: Product = {
     id: newID,
     name: newItem.name,
@@ -506,12 +530,29 @@ app.post("/api/menu", (req, res) => {
     price: Number(newItem.price),
     description: newItem.description || "Fresh homecooked delicacy",
     isAvailable: newItem.isAvailable !== false,
-    estimatedDays: newItem.estimatedDays ? Number(newItem.estimatedDays) : undefined
+    ...(newItem.estimatedDays ? { estimatedDays: Number(newItem.estimatedDays) } : {}),
+    ...(newItem.imageUrl ? { imageUrl: newItem.imageUrl } : {}),
+    updatedAt: new Date().toISOString(),
   };
   
   db.products.push(product);
   saveDB(db);
   res.json({ success: true, product });
+});
+
+app.delete("/api/menu/:id", (req, res) => {
+  const { id } = req.params;
+  const db = loadDB();
+  const index = db.products.findIndex((p: Product) => p.id === id);
+  if (index !== -1) {
+    db.products[index] = {
+      ...db.products[index],
+      isDeleted: true,
+      updatedAt: new Date().toISOString(),
+    };
+    saveDB(db);
+  }
+  res.json({ success: true, id });
 });
 
 app.get("/api/orders", (req, res) => {

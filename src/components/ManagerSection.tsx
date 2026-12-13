@@ -1,13 +1,24 @@
-import { useState, useEffect, FormEvent } from "react";
-import { Lock, FileSpreadsheet, UtensilsCrossed, Send, ShieldCheck, ToggleLeft, ToggleRight, Trash, Edit, RefreshCw, CheckCircle2, ChevronRight, DollarSign, Calendar, Cloud, Database, UploadCloud, Key, MessageSquare, PhoneCall, CheckCheck } from "lucide-react";
+import { useState, useEffect, FormEvent, ChangeEvent } from "react";
+import { Lock, FileSpreadsheet, UtensilsCrossed, Send, ShieldCheck, ToggleLeft, ToggleRight, Trash, Edit, RefreshCw, CheckCircle2, ChevronRight, DollarSign, Calendar, Cloud, Database, UploadCloud, Key, MessageSquare, PhoneCall, CheckCheck, Image as ImageIcon, Upload, X, AlertCircle } from "lucide-react";
+import { User as FirebaseUser } from "firebase/auth";
 import { Product, Order } from "../types";
-import { syncProductsToFirestore, saveOrderToFirestore, updateProductInFirestore, updateOrderInFirestore } from "../services/firebaseService";
+import {
+  syncProductsToFirestore,
+  saveOrderToFirestore,
+  saveProductToFirestore,
+  deleteProductFromFirestore,
+  updateOrderInFirestore,
+  signInWithGoogle,
+  isAuthorizedManagerUser,
+} from "../services/firebaseService";
+import { compressImageFile, getProductImage, DEFAULT_FALLBACK_IMG } from "../utils/imageHelper";
 
 interface ManagerSectionProps {
   products: Product[];
   orders: Order[];
   onRefreshOrders: () => void;
   onRefreshProducts: () => void;
+  firebaseUser?: FirebaseUser | null;
 }
 
 export function ManagerSection({
@@ -15,33 +26,99 @@ export function ManagerSection({
   orders,
   onRefreshOrders,
   onRefreshProducts,
+  firebaseUser = null,
 }: ManagerSectionProps) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [isConnectingGoogle, setIsConnectingGoogle] = useState(false);
+  const [cloudAuthWarning, setCloudAuthWarning] = useState<string | null>(null);
   
   // Workspace tabs
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<"ORDERS" | "MENU" | "NOTIFICATIONS" | "BACKUP">("ORDERS");
   const [isSyncingBackup, setIsSyncingBackup] = useState(false);
   const [backupStatusMessage, setBackupStatusMessage] = useState<string | null>(null);
 
-  // Menu editor fields
+  // Menu editor fields (editing existing item)
   const [editProductId, setEditProductId] = useState<string | null>(null);
+  const [editName, setEditName] = useState<string>("");
+  const [editCategory, setEditCategory] = useState<Product["category"]>("GARELU");
+  const [editDescription, setEditDescription] = useState<string>("");
   const [editPrice, setEditPrice] = useState<number>(0);
   const [editEstDays, setEditEstDays] = useState<number | "">("");
+  const [editImageUrl, setEditImageUrl] = useState<string>("");
+  const [isCompressingEditImg, setIsCompressingEditImg] = useState(false);
   const [isSavingPrice, setIsSavingPrice] = useState(false);
   const [priceSuccessNotice, setPriceSuccessNotice] = useState<string | null>(null);
+  const [menuErrorNotice, setMenuErrorNotice] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // New recipe creation fields
   const [newProductName, setNewProductName] = useState("");
-  const [newProductCategory, setNewProductCategory] = useState<any>("GARELU");
+  const [newProductCategory, setNewProductCategory] = useState<Product["category"]>("GARELU");
   const [newProductPrice, setNewProductPrice] = useState("");
   const [newProductDesc, setNewProductDesc] = useState("");
+  const [newProductImageUrl, setNewProductImageUrl] = useState("");
+  const [isCompressingNewImg, setIsCompressingNewImg] = useState(false);
+  const [isCreatingProduct, setIsCreatingProduct] = useState(false);
 
   // Broadcast Notification fields
   const [notifTitle, setNotifTitle] = useState("");
   const [notifMsg, setNotifMsg] = useState("");
   const [notifType, setNotifType] = useState<"discount" | "new_item" | "info">("discount");
   const [notifSuccess, setNotifSuccess] = useState(false);
+
+  const isCloudManagerReady = isAuthorizedManagerUser(firebaseUser);
+
+  const handleConnectGoogleForCloudSync = async () => {
+    setIsConnectingGoogle(true);
+    setCloudAuthWarning(null);
+    try {
+      const user = await signInWithGoogle();
+      if (user && !isAuthorizedManagerUser(user)) {
+        setCloudAuthWarning(
+          `Signed in as ${user.email}, which is not an owner account. Please sign in with gudla.chandini2007@gmail.com or thukuntlamanojrao@gmail.com so edits sync live to all customers.`
+        );
+      }
+    } catch {
+      setCloudAuthWarning("Google sign-in popup was closed or blocked. Please try again.");
+    } finally {
+      setIsConnectingGoogle(false);
+    }
+  };
+
+  const handleNewImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsCompressingNewImg(true);
+    setMenuErrorNotice(null);
+    try {
+      const compressed = await compressImageFile(file);
+      setNewProductImageUrl(compressed);
+    } catch (err) {
+      setMenuErrorNotice(err instanceof Error ? err.message : "Could not process image.");
+    } finally {
+      setIsCompressingNewImg(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleEditImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsCompressingEditImg(true);
+    setMenuErrorNotice(null);
+    try {
+      const compressed = await compressImageFile(file);
+      setEditImageUrl(compressed);
+    } catch (err) {
+      setMenuErrorNotice(err instanceof Error ? err.message : "Could not process image.");
+    } finally {
+      setIsCompressingEditImg(false);
+      e.target.value = "";
+    }
+  };
 
   // Filter orders
   const [orderFilter, setOrderFilter] = useState<"ALL" | "Pending" | "Preparing" | "Dispatched" | "Completed" | "Cancelled">("ALL");
@@ -178,6 +255,7 @@ export function ManagerSection({
         body: JSON.stringify({ status: nextStatus }),
       });
       if (response.ok) {
+        updateOrderInFirestore(orderId, { status: nextStatus }).catch(console.warn);
         onRefreshOrders();
       }
     } catch (err) {
@@ -193,6 +271,7 @@ export function ManagerSection({
         body: JSON.stringify({ status: "Cancelled", cancelReason: reason }),
       });
       if (response.ok) {
+        updateOrderInFirestore(orderId, { status: "Cancelled", cancelReason: reason }).catch(console.warn);
         setCancellingOrderId(null);
         setCancelReasonText("");
         onRefreshOrders();
@@ -206,6 +285,10 @@ export function ManagerSection({
     setIsSyncingBackup(true);
     setBackupStatusMessage(null);
     try {
+      if (!isCloudManagerReady) {
+        setBackupStatusMessage("Please connect your owner Google account at the top first so Firestore allows cloud sync.");
+        return;
+      }
       await syncProductsToFirestore(products);
       for (const order of orders) {
         await saveOrderToFirestore(order);
@@ -213,86 +296,192 @@ export function ManagerSection({
       setBackupStatusMessage("All products and customer orders have been successfully mirrored to Google Cloud Firestore!");
     } catch (err) {
       console.error(err);
-      setBackupStatusMessage("Cloud sync encountered a network error. Please try again.");
+      setBackupStatusMessage("Cloud sync encountered an error. Make sure you are signed in with your owner Google account.");
     } finally {
       setIsSyncingBackup(false);
     }
   };
 
   const handleToggleProductAvailability = async (product: Product) => {
+    setMenuErrorNotice(null);
+    const updatedProduct: Product = {
+      ...product,
+      isAvailable: !product.isAvailable,
+      updatedAt: new Date().toISOString(),
+    };
     try {
-      const nextVal = !product.isAvailable;
-      const response = await fetch(`/api/menu/${product.id}`, {
+      await fetch(`/api/menu/${product.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isAvailable: nextVal }),
-      });
-      if (response.ok) {
-        onRefreshProducts();
+        body: JSON.stringify(updatedProduct),
+      }).catch(console.warn);
+
+      let syncedToCloud = false;
+      if (isCloudManagerReady) {
+        try {
+          await saveProductToFirestore(updatedProduct);
+          syncedToCloud = true;
+        } catch (cloudErr) {
+          console.warn("Firestore stock sync error:", cloudErr);
+        }
       }
+
+      setPriceSuccessNotice(
+        syncedToCloud
+          ? `"${product.name}" marked ${updatedProduct.isAvailable ? "IN STOCK" : "OUT OF STOCK"} and synced live for all customers!`
+          : `"${product.name}" updated locally. Connect your owner Google account above to sync permanently across all devices.`
+      );
+      setTimeout(() => setPriceSuccessNotice(null), 5000);
+      onRefreshProducts();
     } catch (err) {
       console.error(err);
+      setMenuErrorNotice("Could not update item availability. Please try again.");
     }
   };
 
-  const handleUpdateProductPrice = async (productId: string, productName?: string) => {
+  const handleUpdateProductDetails = async (product: Product) => {
     const priceNum = Number(editPrice);
-    if (isNaN(priceNum) || priceNum < 0) {
+    if (!editName.trim() || isNaN(priceNum) || priceNum < 0) {
+      setMenuErrorNotice("Please enter a valid item name and price.");
       return;
     }
     setIsSavingPrice(true);
+    setMenuErrorNotice(null);
     try {
-      const payload: Partial<Product> = { price: priceNum };
+      const updatedProduct: Product = {
+        ...product,
+        name: editName.trim(),
+        category: editCategory,
+        description: editDescription.trim() || "Fresh homecooked delicacy",
+        price: priceNum,
+        updatedAt: new Date().toISOString(),
+      };
       if (editEstDays !== "") {
-        payload.estimatedDays = Number(editEstDays);
+        updatedProduct.estimatedDays = Number(editEstDays);
+      } else {
+        delete updatedProduct.estimatedDays;
       }
-      const response = await fetch(`/api/menu/${productId}`, {
+      if (editImageUrl.trim()) {
+        updatedProduct.imageUrl = editImageUrl.trim();
+      } else {
+        delete updatedProduct.imageUrl;
+      }
+
+      await fetch(`/api/menu/${product.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (response.ok) {
-        // Mirror update to Firestore
-        updateProductInFirestore(productId, payload).catch((err) => {
-          console.warn("Firestore price mirror failed (local server saved successfully):", err);
-        });
-        setEditProductId(null);
-        setPriceSuccessNotice(`Price for "${productName || 'Item'}" successfully updated to ₹${priceNum}/-`);
-        setTimeout(() => setPriceSuccessNotice(null), 5000);
-        onRefreshProducts();
+        body: JSON.stringify(updatedProduct),
+      }).catch(console.warn);
+
+      let syncedToCloud = false;
+      if (isCloudManagerReady) {
+        try {
+          await saveProductToFirestore(updatedProduct);
+          syncedToCloud = true;
+        } catch (cloudErr) {
+          console.warn("Firestore product edit sync error:", cloudErr);
+          setMenuErrorNotice("Saved on server, but Cloud Sync failed. Please reconnect your owner Google account.");
+        }
       }
+
+      setEditProductId(null);
+      setPriceSuccessNotice(
+        syncedToCloud
+          ? `"${updatedProduct.name}" updated (₹${priceNum}/-) and synced live to every customer!`
+          : `"${updatedProduct.name}" updated locally. Click "Connect Google Account" above to make it live for everyone permanently.`
+      );
+      setTimeout(() => setPriceSuccessNotice(null), 6000);
+      onRefreshProducts();
     } catch (err) {
-      console.error("Error updating product price:", err);
+      console.error("Error updating product:", err);
+      setMenuErrorNotice("Failed to save item changes. Please try again.");
     } finally {
       setIsSavingPrice(false);
     }
   };
 
+  const handleDeleteProduct = async (product: Product) => {
+    setMenuErrorNotice(null);
+    try {
+      await fetch(`/api/menu/${product.id}`, {
+        method: "DELETE",
+      }).catch(console.warn);
+
+      let syncedToCloud = false;
+      if (isCloudManagerReady) {
+        try {
+          await deleteProductFromFirestore(product);
+          syncedToCloud = true;
+        } catch (cloudErr) {
+          console.warn("Firestore delete sync error:", cloudErr);
+        }
+      }
+
+      setConfirmDeleteId(null);
+      setPriceSuccessNotice(
+        syncedToCloud
+          ? `"${product.name}" removed from menu for all customers!`
+          : `"${product.name}" removed locally. Connect your owner Google account above so deletion stays permanent.`
+      );
+      setTimeout(() => setPriceSuccessNotice(null), 5000);
+      onRefreshProducts();
+    } catch (err) {
+      console.error("Error deleting product:", err);
+      setMenuErrorNotice("Could not remove item. Please try again.");
+    }
+  };
+
   const handleCreateProduct = async (e: FormEvent) => {
     e.preventDefault();
-    if (!newProductName || !newProductPrice) return;
+    if (!newProductName.trim() || !newProductPrice) return;
+    setIsCreatingProduct(true);
+    setMenuErrorNotice(null);
+
+    const newProduct: Product = {
+      id: "item_" + Date.now(),
+      name: newProductName.trim(),
+      category: newProductCategory,
+      price: Number(newProductPrice),
+      description: newProductDesc.trim() || "Fresh homecooked delicacy",
+      isAvailable: true,
+      ...(newProductImageUrl.trim() ? { imageUrl: newProductImageUrl.trim() } : {}),
+      updatedAt: new Date().toISOString(),
+    };
 
     try {
-      const response = await fetch("/api/menu", {
+      await fetch("/api/menu", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: newProductName,
-          category: newProductCategory,
-          price: Number(newProductPrice),
-          description: newProductDesc,
-          isAvailable: true
-        }),
-      });
+        body: JSON.stringify(newProduct),
+      }).catch(console.warn);
 
-      if (response.ok) {
-        setNewProductName("");
-        setNewProductPrice("");
-        setNewProductDesc("");
-        onRefreshProducts();
+      let syncedToCloud = false;
+      if (isCloudManagerReady) {
+        try {
+          await saveProductToFirestore(newProduct);
+          syncedToCloud = true;
+        } catch (cloudErr) {
+          console.warn("Firestore create sync error:", cloudErr);
+          setMenuErrorNotice("Saved on server, but Cloud Sync failed. Connect your owner Google account above to publish to all visitors.");
+        }
       }
+
+      setNewProductName("");
+      setNewProductPrice("");
+      setNewProductDesc("");
+      setNewProductImageUrl("");
+      setPriceSuccessNotice(
+        syncedToCloud
+          ? `"${newProduct.name}" published and now live for every customer!`
+          : `"${newProduct.name}" added locally. Connect your owner Google account above so it stays live for all customers permanently.`
+      );
+      setTimeout(() => setPriceSuccessNotice(null), 6000);
+      onRefreshProducts();
     } catch (err) {
       console.error(err);
+      setMenuErrorNotice("Could not add new recipe. Please try again.");
+    } finally {
+      setIsCreatingProduct(false);
     }
   };
 
@@ -397,14 +586,20 @@ export function ManagerSection({
       {/* Header bar in Royal Saffron theme */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 border-b border-[#FAD7A0]/60 pb-5">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <ShieldCheck className="w-5 h-5 text-emerald-600" />
             <span className="text-[10px] uppercase font-bold text-emerald-700 tracking-wider font-mono p-1 px-3 bg-emerald-50 border border-emerald-100 rounded-full">
               Manager Workspace Authenticated
             </span>
+            {isCloudManagerReady && (
+              <span className="text-[10px] font-bold text-emerald-800 px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-full flex items-center gap-1.5">
+                <Cloud className="w-3.5 h-3.5 text-emerald-600" />
+                Live Cloud Sync Active ({firebaseUser?.email})
+              </span>
+            )}
           </div>
           <h2 className="text-2xl font-black text-[#5D4037] font-sans mt-2">Swaadam Administrative Desk</h2>
-          <p className="text-xs text-gray-600 mt-1">Configure real-time product prices, declare out-of-stock, and monitor customer orders in Jagtial.</p>
+          <p className="text-xs text-gray-600 mt-1">Add recipes with photos, edit prices, declare out-of-stock, and sync live to all customers.</p>
         </div>
 
         <div className="flex gap-2">
@@ -426,6 +621,34 @@ export function ManagerSection({
           </button>
         </div>
       </div>
+
+      {/* Live Cloud Sync Authorization Banner for Owner */}
+      {!isCloudManagerReady && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-start gap-3">
+            <Cloud className="w-5 h-5 text-[#E67E22] shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="text-xs font-extrabold text-[#5D4037]">
+                Connect Owner Google Account for Permanent Live Sync
+              </p>
+              <p className="text-[11px] text-amber-900 leading-relaxed">
+                Sign in once with <span className="font-mono font-bold">gudla.chandini2007@gmail.com</span> or <span className="font-mono font-bold">thukuntlamanojrao@gmail.com</span> so every new item, uploaded photo, and price edit appears live to all customers and never resets.
+              </p>
+              {cloudAuthWarning && (
+                <p className="text-[11px] text-red-700 font-bold pt-1">{cloudAuthWarning}</p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleConnectGoogleForCloudSync}
+            disabled={isConnectingGoogle}
+            className="bg-[#E67E22] hover:bg-[#D35400] text-white text-xs font-extrabold px-4 py-2.5 rounded-xl cursor-pointer transition-all shadow-sm shrink-0 disabled:opacity-50"
+          >
+            {isConnectingGoogle ? "Connecting..." : "Connect Google Account"}
+          </button>
+        </div>
+      )}
 
       {/* Navigation tabs for workspace */}
       <div className="flex border-b border-[#FAD7A0]/60 overflow-x-auto scrollbar-none pb-1">
@@ -850,70 +1073,133 @@ export function ManagerSection({
       {activeWorkspaceTab === "MENU" && (
         <div id="catalog-control-subview" className="space-y-8 animate-fade-in">
           
-          {/* Create new product recipe card */}
+          {/* Create new product recipe card with Photo Upload */}
           <div className="bg-white border border-[#FAD7A0] p-6 rounded-2xl relative shadow-md shadow-orange-100/35">
             <h3 className="text-base font-extrabold text-[#5D4037] mb-4 flex items-center gap-2">
               <span className="w-2.5 h-6 bg-[#E67E22] rounded-full inline-block" /> Introduce New Swaadam Product
             </h3>
             
-            <form onSubmit={handleCreateProduct} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
-              <div>
-                <label className="text-xs text-gray-600 font-bold mb-1 block">Product Name *</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g., Ghee Ariselu"
-                  value={newProductName}
-                  onChange={(e) => setNewProductName(e.target.value)}
-                  className="w-full bg-orange-50/25 border border-[#FAD7A0] focus:border-[#E67E22] focus:bg-white rounded-xl px-4.5 py-2.5 text-xs text-neutral-800 focus:outline-none"
-                />
+            <form onSubmit={handleCreateProduct} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="text-xs text-gray-600 font-bold mb-1 block">Product Name *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g., Ghee Ariselu"
+                    value={newProductName}
+                    onChange={(e) => setNewProductName(e.target.value)}
+                    className="w-full bg-orange-50/25 border border-[#FAD7A0] focus:border-[#E67E22] focus:bg-white rounded-xl px-4 py-2.5 text-xs text-neutral-800 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs text-gray-600 font-bold mb-1 block">Category *</label>
+                  <select
+                    value={newProductCategory}
+                    onChange={(e) => setNewProductCategory(e.target.value as Product["category"])}
+                    className="w-full bg-orange-50/25 border border-[#FAD7A0] focus:border-[#E67E22] focus:bg-white rounded-xl px-4 py-2.5 text-xs text-neutral-800 focus:outline-none"
+                  >
+                    <option value="GARELU">GARELU</option>
+                    <option value="SAKINALU">SAKINALU</option>
+                    <option value="SWEETS">SWEETS</option>
+                    <option value="MURUKULU">MURUKULU</option>
+                    <option value="SUNNUNDALU">SUNNUNDALU</option>
+                    <option value="MIXTURES">MIXTURES</option>
+                    <option value="PICKLES">PICKLES</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs text-gray-600 font-bold mb-1 block">Price per Kg (₹) *</label>
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    placeholder="e.g., 340"
+                    value={newProductPrice}
+                    onChange={(e) => setNewProductPrice(e.target.value)}
+                    className="w-full bg-orange-50/25 border border-[#FAD7A0] focus:border-[#E67E22] focus:bg-white rounded-xl px-4 py-2.5 text-xs text-neutral-800 focus:outline-none"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="text-xs text-gray-600 font-bold mb-1 block">Category *</label>
-                <select
-                  value={newProductCategory}
-                  onChange={(e) => setNewProductCategory(e.target.value as any)}
-                  className="w-full bg-orange-50/25 border border-[#FAD7A0] focus:border-[#E67E22] focus:bg-white rounded-xl px-4.5 py-2.5 text-xs text-neutral-800 focus:outline-none"
-                >
-                  <option value="GARELU">GARELU</option>
-                  <option value="SAKINALU">SAKINALU</option>
-                  <option value="SWEETS">SWEETS</option>
-                  <option value="MURUKULU">MURUKULU</option>
-                  <option value="SUNNUNDALU">SUNNUNDALU</option>
-                  <option value="MIXTURES">MIXTURES</option>
-                  <option value="PICKLES">PICKLES</option>
-                </select>
+              {/* Recipe Photo Upload + Optional Image Link */}
+              <div className="bg-orange-50/35 border border-[#FAD7A0]/70 rounded-xl p-4 space-y-3">
+                <label className="text-xs text-[#5D4037] font-extrabold flex items-center gap-1.5">
+                  <ImageIcon className="w-4 h-4 text-[#E67E22]" /> Recipe Photo (Upload from Gallery / Camera or Paste Link)
+                </label>
+
+                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                  {/* Live thumbnail preview */}
+                  <div className="w-20 h-20 rounded-xl border border-[#FAD7A0] bg-white overflow-hidden shrink-0 flex items-center justify-center relative">
+                    {newProductImageUrl ? (
+                      <>
+                        <img
+                          src={newProductImageUrl}
+                          alt="New recipe preview"
+                          className="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setNewProductImageUrl("")}
+                          title="Remove photo"
+                          className="absolute top-1 right-1 bg-black/70 text-white rounded-full p-0.5 cursor-pointer hover:bg-red-600"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </>
+                    ) : (
+                      <ImageIcon className="w-7 h-7 text-[#FAD7A0]" />
+                    )}
+                  </div>
+
+                  <div className="flex-1 w-full space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 bg-[#5D4037] hover:bg-[#4A322B] text-white text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer transition-all">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{isCompressingNewImg ? "Optimizing Photo..." : "Upload Photo"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleNewImageUpload}
+                          disabled={isCompressingNewImg}
+                          className="hidden"
+                        />
+                      </label>
+                      <span className="text-[10px] text-gray-500 font-medium">
+                        Auto-optimized for fast mobile loading
+                      </span>
+                    </div>
+
+                    <input
+                      type="url"
+                      placeholder="Or paste an image link (https://...)"
+                      value={newProductImageUrl.startsWith("data:") ? "" : newProductImageUrl}
+                      onChange={(e) => setNewProductImageUrl(e.target.value)}
+                      className="w-full bg-white border border-[#FAD7A0] focus:border-[#E67E22] rounded-lg px-3 py-2 text-xs text-neutral-800 focus:outline-none"
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div>
-                <label className="text-xs text-gray-600 font-bold mb-1 block">Price per Kg (₹) *</label>
-                <input
-                  type="number"
-                  required
-                  placeholder="e.g., 340"
-                  value={newProductPrice}
-                  onChange={(e) => setNewProductPrice(e.target.value)}
-                  className="w-full bg-orange-50/25 border border-[#FAD7A0] focus:border-[#E67E22] focus:bg-white rounded-xl px-4.5 py-2.5 text-xs text-neutral-800 focus:outline-none"
-                />
-              </div>
-
-              <div className="md:col-span-4 grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
                 <div className="md:col-span-4">
                   <label className="text-xs text-gray-600 font-bold mb-1 block">Product Recipe Description (Optional)</label>
                   <input
                     type="text"
-                    placeholder="e.g., Classic syrup soaked traditional sesame cake baked under local fire"
+                    placeholder="e.g., Classic syrup soaked traditional sesame cake made with pure ghee"
                     value={newProductDesc}
                     onChange={(e) => setNewProductDesc(e.target.value)}
-                    className="w-full bg-orange-50/25 border border-[#FAD7A0] focus:border-[#E67E22] focus:bg-white rounded-xl px-4.5 py-2.5 text-xs text-neutral-800 focus:outline-none"
+                    className="w-full bg-orange-50/25 border border-[#FAD7A0] focus:border-[#E67E22] focus:bg-white rounded-xl px-4 py-2.5 text-xs text-neutral-800 focus:outline-none"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="bg-[#E67E22] hover:bg-[#D35400] text-white font-bold text-xs py-3 px-4 rounded-xl cursor-pointer transition-all shadow-md w-full"
+                  disabled={isCreatingProduct || isCompressingNewImg}
+                  className="bg-[#E67E22] hover:bg-[#D35400] text-white font-bold text-xs py-3 px-4 rounded-xl cursor-pointer transition-all shadow-md w-full disabled:opacity-50"
                 >
-                  Publish Recipe
+                  {isCreatingProduct ? "Publishing..." : "Publish Recipe"}
                 </button>
               </div>
             </form>
@@ -922,7 +1208,7 @@ export function ManagerSection({
           {/* List of recipe items and operational toggles */}
           <div className="space-y-4">
             <h3 className="text-base font-extrabold text-[#5D4037] flex items-center gap-2">
-              <span className="w-2.5 h-6 bg-[#E67E22] rounded-full inline-block" /> Active Menu Toggles & Price Manager
+              <span className="w-2.5 h-6 bg-[#E67E22] rounded-full inline-block" /> Active Menu Toggles, Photos & Price Manager
             </h3>
 
             {priceSuccessNotice && (
@@ -932,13 +1218,20 @@ export function ManagerSection({
               </div>
             )}
 
+            {menuErrorNotice && (
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 animate-fade-in shadow-xs">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{menuErrorNotice}</span>
+              </div>
+            )}
+
             <div className="bg-white border border-[#FAD7A0] rounded-2xl overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs bg-white">
                   <thead className="bg-orange-50/60 text-[#5D4037] font-bold border-b border-[#FAD7A0]/50">
                     <tr>
-                      <th className="p-4 uppercase tracking-wider font-bold">Image</th>
-                      <th className="p-4 uppercase tracking-wider font-bold">Product Name</th>
+                      <th className="p-4 uppercase tracking-wider font-bold">Photo</th>
+                      <th className="p-4 uppercase tracking-wider font-bold">Product Name & Info</th>
                       <th className="p-4 uppercase tracking-wider font-bold">Category</th>
                       <th className="p-4 uppercase tracking-wider font-bold">Price (₹/Kg)</th>
                       <th className="p-4 uppercase tracking-wider font-bold">Dispatch Estimate</th>
@@ -949,24 +1242,98 @@ export function ManagerSection({
                   <tbody className="divide-y divide-[#FAD7A0]/25">
                     {products.map((p) => {
                       const isEditing = editProductId === p.id;
+                      const isConfirmingDelete = confirmDeleteId === p.id;
                       return (
-                        <tr key={p.id} className="hover:bg-orange-50/10">
-                          <td className="p-4 font-mono font-bold text-sm text-[#E67E22]">🍳</td>
-                          <td className="p-4">
-                            <p className="font-extrabold text-[#5D4037] text-sm">{p.name}</p>
-                            <p className="text-[10px] text-gray-600 line-clamp-1">{p.description}</p>
+                        <tr key={p.id} className={isEditing ? "bg-orange-50/35" : "hover:bg-orange-50/10"}>
+                          <td className="p-4 align-top">
+                            <div className="space-y-1.5 w-16">
+                              <div className="w-14 h-14 rounded-xl overflow-hidden border border-[#FAD7A0] bg-orange-50/40 relative">
+                                <img
+                                  src={isEditing ? (editImageUrl || getProductImage({ ...p, imageUrl: "" })) : getProductImage(p)}
+                                  alt={p.name}
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    e.currentTarget.src = DEFAULT_FALLBACK_IMG;
+                                  }}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                              {isEditing && (
+                                <label className="inline-flex items-center justify-center gap-1 bg-[#5D4037] hover:bg-[#4A322B] text-white text-[9px] font-bold px-2 py-1 rounded-lg cursor-pointer w-14">
+                                  <Upload className="w-2.5 h-2.5" />
+                                  <span>{isCompressingEditImg ? "..." : "Photo"}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handleEditImageUpload}
+                                    disabled={isCompressingEditImg}
+                                    className="hidden"
+                                  />
+                                </label>
+                              )}
+                            </div>
                           </td>
-                          <td className="p-4">
-                            <span className="bg-orange-100/30 border border-[#FAD7A0]/40 text-[#E67E22] font-black text-[9px] px-2 py-0.5 rounded uppercase">
-                              {p.category}
-                            </span>
-                          </td>
-                          <td className="p-4">
+                          <td className="p-4 align-top min-w-[200px]">
                             {isEditing ? (
-                              <div className="flex items-center gap-1 bg-white border border-[#FAD7A0] rounded px-1.5 py-0.5 w-24">
+                              <div className="space-y-2">
+                                <input
+                                  type="text"
+                                  value={editName}
+                                  onChange={(e) => setEditName(e.target.value)}
+                                  placeholder="Product name"
+                                  className="w-full bg-white border border-[#FAD7A0] rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#5D4037] focus:outline-none focus:border-[#E67E22]"
+                                />
+                                <textarea
+                                  rows={2}
+                                  value={editDescription}
+                                  onChange={(e) => setEditDescription(e.target.value)}
+                                  placeholder="Description"
+                                  className="w-full bg-white border border-[#FAD7A0] rounded-lg px-2.5 py-1.5 text-[11px] text-gray-700 focus:outline-none focus:border-[#E67E22] resize-none"
+                                />
+                                <input
+                                  type="url"
+                                  value={editImageUrl.startsWith("data:") ? "" : editImageUrl}
+                                  onChange={(e) => setEditImageUrl(e.target.value)}
+                                  placeholder={editImageUrl.startsWith("data:") ? "Uploaded photo ready (or paste URL)" : "Optional custom image URL"}
+                                  className="w-full bg-white border border-[#FAD7A0] rounded-lg px-2.5 py-1 text-[10px] text-gray-600 focus:outline-none focus:border-[#E67E22]"
+                                />
+                              </div>
+                            ) : (
+                              <>
+                                <p className="font-extrabold text-[#5D4037] text-sm">{p.name}</p>
+                                <p className="text-[10px] text-gray-600 line-clamp-2">{p.description}</p>
+                              </>
+                            )}
+                          </td>
+                          <td className="p-4 align-top">
+                            {isEditing ? (
+                              <select
+                                value={editCategory}
+                                onChange={(e) => setEditCategory(e.target.value as Product["category"])}
+                                className="bg-white border border-[#FAD7A0] rounded-lg px-2 py-1.5 text-[11px] font-bold text-[#5D4037] focus:outline-none"
+                              >
+                                <option value="GARELU">GARELU</option>
+                                <option value="SAKINALU">SAKINALU</option>
+                                <option value="SWEETS">SWEETS</option>
+                                <option value="MURUKULU">MURUKULU</option>
+                                <option value="SUNNUNDALU">SUNNUNDALU</option>
+                                <option value="MIXTURES">MIXTURES</option>
+                                <option value="PICKLES">PICKLES</option>
+                              </select>
+                            ) : (
+                              <span className="bg-orange-100/30 border border-[#FAD7A0]/40 text-[#E67E22] font-black text-[9px] px-2 py-0.5 rounded uppercase">
+                                {p.category}
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-4 align-top">
+                            {isEditing ? (
+                              <div className="flex items-center gap-1 bg-white border border-[#FAD7A0] rounded-lg px-2 py-1 w-24">
                                 <DollarSign className="w-3.5 h-3.5 text-gray-400" />
                                 <input
                                   type="number"
+                                  min="0"
                                   value={editPrice === 0 ? "" : editPrice}
                                   onChange={(e) => setEditPrice(e.target.value === "" ? 0 : Number(e.target.value))}
                                   className="w-full text-xs font-bold text-[#5D4037] focus:outline-none"
@@ -976,12 +1343,13 @@ export function ManagerSection({
                               <span className="font-mono font-extrabold text-sm">₹{p.price}/-</span>
                             )}
                           </td>
-                          <td className="p-4">
+                          <td className="p-4 align-top">
                             {isEditing ? (
-                              <div className="flex items-center gap-1 bg-white border border-[#FAD7A0] rounded px-1.5 py-0.5 w-24">
+                              <div className="flex items-center gap-1 bg-white border border-[#FAD7A0] rounded-lg px-2 py-1 w-24">
                                 <Calendar className="w-3.5 h-3.5 text-gray-400" />
                                 <input
                                   type="number"
+                                  min="0"
                                   placeholder="Days"
                                   value={editEstDays}
                                   onChange={(e) => setEditEstDays(e.target.value === "" ? "" : Number(e.target.value))}
@@ -990,55 +1358,84 @@ export function ManagerSection({
                               </div>
                             ) : (
                               <span className="text-gray-600 font-mono text-[11px]">
-                                {p.isAvailable ? "Ready Direct" : `${p.estimatedDays || 2} Days prep`}
+                                {p.isAvailable ? (p.estimatedDays ? `${p.estimatedDays} Days prep` : "Ready Direct") : `${p.estimatedDays || 2} Days prep`}
                               </span>
                             )}
                           </td>
-                          <td className="p-4">
+                          <td className="p-4 align-top">
                             <button
                               onClick={() => handleToggleProductAvailability(p)}
                               className="focus:outline-none cursor-pointer"
                               title={p.isAvailable ? "Set Out Of Stock" : "Set In Stock"}
                             >
                               {p.isAvailable ? (
-                                <span className="flex items-center gap-1.5 text-emerald-600 font-extrabold text-[11px] bg-emerald-50 border border-emerald-100 p-1 px-2.5 rounded-full">
+                                <span className="flex items-center gap-1.5 text-emerald-600 font-extrabold text-[11px] bg-emerald-50 border border-emerald-100 p-1 px-2.5 rounded-full whitespace-nowrap">
                                   <CheckCircle2 className="w-3.5 h-3.5" /> IN STOCK
                                 </span>
                               ) : (
-                                <span className="flex items-center gap-1.5 text-amber-600 font-extrabold text-[11px] bg-amber-55/65 border border-amber-200/90 p-1 px-2.5 rounded-full">
+                                <span className="flex items-center gap-1.5 text-amber-600 font-extrabold text-[11px] bg-amber-50 border border-amber-200 p-1 px-2.5 rounded-full whitespace-nowrap">
                                   ⚠️ OUT OF STOCK
                                 </span>
                               )}
                             </button>
                           </td>
-                          <td className="p-4 text-right">
+                          <td className="p-4 align-top text-right">
                             {isEditing ? (
-                              <div className="flex justify-end gap-1.5">
+                              <div className="flex flex-col sm:flex-row justify-end gap-1.5">
                                 <button
-                                  onClick={() => handleUpdateProductPrice(p.id, p.name)}
-                                  disabled={isSavingPrice}
-                                  className="bg-emerald-600 text-white font-bold p-1 px-2.5 rounded hover:bg-emerald-700 text-[10px] cursor-pointer disabled:opacity-50"
+                                  onClick={() => handleUpdateProductDetails(p)}
+                                  disabled={isSavingPrice || isCompressingEditImg}
+                                  className="bg-emerald-600 text-white font-bold py-1.5 px-3 rounded-lg hover:bg-emerald-700 text-[10px] cursor-pointer disabled:opacity-50 whitespace-nowrap"
                                 >
                                   {isSavingPrice ? "Saving..." : "Save Change"}
                                 </button>
                                 <button
                                   onClick={() => setEditProductId(null)}
-                                  className="bg-gray-100 text-[#5D4037] font-bold p-1 px-2 rounded hover:bg-gray-200 text-[10px] cursor-pointer"
+                                  className="bg-gray-100 text-[#5D4037] font-bold py-1.5 px-2.5 rounded-lg hover:bg-gray-200 text-[10px] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : isConfirmingDelete ? (
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  onClick={() => handleDeleteProduct(p)}
+                                  className="bg-red-600 hover:bg-red-700 text-white font-bold py-1.5 px-2.5 rounded-lg text-[10px] cursor-pointer whitespace-nowrap"
+                                >
+                                  Confirm Delete
+                                </button>
+                                <button
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="bg-gray-100 text-gray-700 font-bold py-1.5 px-2 rounded-lg text-[10px] cursor-pointer"
                                 >
                                   Cancel
                                 </button>
                               </div>
                             ) : (
-                              <button
-                                onClick={() => {
-                                  setEditProductId(p.id);
-                                  setEditPrice(p.price);
-                                  setEditEstDays(p.estimatedDays || "");
-                                }}
-                                className="border border-[#FAD7A0]/70 text-[#E67E22] bg-white p-1.5 px-3.5 rounded-lg hover:bg-orange-50 font-bold tracking-tight text-[10px] cursor-pointer transition-colors"
-                              >
-                                Edit Item
-                              </button>
+                              <div className="flex justify-end items-center gap-1.5">
+                                <button
+                                  onClick={() => {
+                                    setConfirmDeleteId(null);
+                                    setEditProductId(p.id);
+                                    setEditName(p.name);
+                                    setEditCategory(p.category);
+                                    setEditDescription(p.description || "");
+                                    setEditPrice(p.price);
+                                    setEditEstDays(p.estimatedDays ?? "");
+                                    setEditImageUrl(p.imageUrl || "");
+                                  }}
+                                  className="border border-[#FAD7A0]/70 text-[#E67E22] bg-white p-1.5 px-3 rounded-lg hover:bg-orange-50 font-bold tracking-tight text-[10px] cursor-pointer transition-colors inline-flex items-center gap-1"
+                                >
+                                  <Edit className="w-3 h-3" /> Edit
+                                </button>
+                                <button
+                                  onClick={() => setConfirmDeleteId(p.id)}
+                                  title="Remove item from menu"
+                                  className="border border-red-200 text-red-600 bg-red-50/50 p-1.5 rounded-lg hover:bg-red-600 hover:text-white cursor-pointer transition-colors"
+                                >
+                                  <Trash className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>

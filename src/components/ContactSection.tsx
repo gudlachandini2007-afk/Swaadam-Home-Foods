@@ -41,7 +41,10 @@ export function ContactSection({ lang = "en" }: ContactSectionProps) {
   };
 
   const activeZone = shippingZones[selectedZone];
-  const googleMapsUrl = "https://www.google.com/maps/search/?api=1&query=Swaadam+Home+Foods+Ganesh+Nagar+Jagtial";
+  const shopLat = "18.778113";
+  const shopLng = "78.913768";
+  const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${shopLat},${shopLng}`;
+  const appleMapsUrl = `https://maps.apple.com/?ll=${shopLat},${shopLng}&q=Swaadam+Home+Foods`;
 
   return (
     <section id="swaadam-contact-section" className="py-16 px-4 bg-[#FFF9F2] text-neutral-800 scroll-mt-20">
@@ -195,16 +198,18 @@ export function ContactSection({ lang = "en" }: ContactSectionProps) {
             </p>
           </div>
 
-          {/* Map Image container - clicking redirects transparently to Google Maps */}
-          <a
-            href={googleMapsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Click to view Swaadam Sweets on Google Maps"
-            className="block group relative overflow-hidden rounded-2xl border border-[#FAD7A0] bg-white p-2 shadow-md hover:border-[#E67E22] hover:shadow-lg transition-all"
+          {/* Map Image container with Google Maps & Apple Maps (iPhone) buttons */}
+          <div
+            className="overflow-hidden rounded-2xl border border-[#FAD7A0] bg-white p-2 shadow-md hover:border-[#E67E22] hover:shadow-lg transition-all"
             id="google-maps-card-redirect"
           >
-            <div className="relative h-64 rounded-xl overflow-hidden bg-orange-50/25 flex items-center justify-center">
+            <a
+              href={googleMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Click to view Swaadam Home Foods on Google Maps"
+              className="block group relative h-64 rounded-xl overflow-hidden bg-orange-50/25 flex items-center justify-center"
+            >
               {/* Grid background representing topography map */}
               <div className="absolute inset-0 bg-[linear-gradient(to_right,#FAD7A0_1px,transparent_1px),linear-gradient(to_bottom,#FAD7A0_1px,transparent_1px)] bg-[size:1.5rem_1.5rem] opacity-25" />
               
@@ -244,19 +249,43 @@ export function ContactSection({ lang = "en" }: ContactSectionProps) {
                 </span>
                 <span className="text-[10px] text-orange-200 mt-1">{lang === "te" ? "గణేష్ నగర్ రోడ్ నం. 2 ను చూపిస్తుంది" : lang === "hi" ? "रोड नंबर 2, गणेश नगर दर्शाता है" : "Highlights Road no. 2, Ganesh Nagar"}</span>
               </div>
-            </div>
+            </a>
 
-            {/* Click information footer inside card */}
-            <div className="p-3 border-t border-gray-100 flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-gray-700">
-                <Globe className="w-4 h-4 text-[#E67E22] animate-spin" style={{ animationDuration: "12s" }} />
-                <span>{lang === "te" ? "మ్యాప్స్ లింక్ నిరంతరం అందుబాటులో ఉంది" : lang === "hi" ? "మ్యాప్స్ link हमेशा सक्रिय है" : "Google Maps Link is Live"}</span>
+            {/* Direct Navigation Buttons for Android/Web (Google Maps) & iPhone (Apple Maps) */}
+            <div className="p-3 border-t border-gray-100 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <a
+                  href={googleMapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  id="open-google-maps-btn"
+                  className="flex items-center justify-center gap-2 bg-[#E67E22] hover:bg-[#D35400] text-white text-xs font-extrabold py-2.5 px-3 rounded-xl transition-all shadow-xs active:scale-95"
+                >
+                  <MapPin className="w-4 h-4 shrink-0" />
+                  <span>{lang === "te" ? "గూగుల్ మ్యాప్స్" : lang === "hi" ? "गूगल मैप्स" : "Google Maps"}</span>
+                </a>
+                <a
+                  href={appleMapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  id="open-apple-maps-btn"
+                  className="flex items-center justify-center gap-2 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-extrabold py-2.5 px-3 rounded-xl transition-all shadow-xs active:scale-95"
+                >
+                  <Navigation className="w-4 h-4 shrink-0 text-[#FFB74D]" />
+                  <span>{lang === "te" ? "ఆపిల్ మ్యాప్స్ (iPhone)" : lang === "hi" ? "एप्पल मैप्स (iPhone)" : "Apple Maps (iPhone)"}</span>
+                </a>
               </div>
-              <span className="text-[9px] bg-red-100 text-red-700 font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
-                {lang === "te" ? "స్థానిక పరిధి హైలైట్ చేయబడింది" : lang === "hi" ? "स्थानीय सीमाएं हाइलाइटेड" : "Local Jagtial Active"}
-              </span>
+              <div className="flex items-center justify-between pt-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-gray-600">
+                  <Globe className="w-3.5 h-3.5 text-[#E67E22] animate-spin" style={{ animationDuration: "12s" }} />
+                  <span>{lang === "te" ? "ఖచ్చితమైన GPS పిన్ అందుబాటులో ఉంది" : lang === "hi" ? "सटीक GPS पिन सक्रिय है" : "Exact GPS Pin Live"}</span>
+                </div>
+                <span className="text-[9px] bg-red-100 text-red-700 font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
+                  {lang === "te" ? "స్థానిక పరిధి హైలైట్ చేయబడింది" : lang === "hi" ? "स्थानीय सीमाएं हाइलाइटेड" : "Local Jagtial Active"}
+                </span>
+              </div>
             </div>
-          </a>
+          </div>
 
           {/* Quick Rates / Transit Zone Calculator */}
           <div className="p-4 bg-orange-50/50 border border-[#FAD7A0]/60 rounded-xl space-y-3">

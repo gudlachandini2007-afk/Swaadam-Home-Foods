@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Home,
   Utensils,
@@ -8,8 +8,6 @@ import {
   Clock,
   Phone,
   Shield,
-  Volume2,
-  Bell,
   X,
   MessageSquare,
   Sparkles,
@@ -27,7 +25,7 @@ import { LiveChat } from "./components/LiveChat";
 import { SwaadamLogo } from "./components/SwaadamLogo";
 import { UserAuthButton } from "./components/UserAuthButton";
 import { User as FirebaseUser } from "firebase/auth";
-import { subscribeToAuth, saveReviewToFirestore, subscribeToFirestoreOrders, subscribeToFirestoreReviews } from "./services/firebaseService";
+import { subscribeToAuth, saveReviewToFirestore, subscribeToFirestoreOrders, subscribeToFirestoreReviews, subscribeToFirestoreProducts } from "./services/firebaseService";
 import { INITIAL_PRODUCTS, INITIAL_REVIEWS, INITIAL_NOTIFICATIONS } from "./data/initialData";
 
 // Types
@@ -50,10 +48,44 @@ export default function App() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   
   // Real-time backend state variables initialized with reliable default data
-  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [serverProducts, setServerProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [cloudProducts, setCloudProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [reviews, setReviews] = useState<Review[]>(INITIAL_REVIEWS);
   const [notifications, setNotifications] = useState<PushNotification[]>(INITIAL_NOTIFICATIONS);
+
+  // Merge base catalog with live Firestore manager edits (cloud always wins and survives restarts)
+  const products = useMemo<Product[]>(() => {
+    const cloudMap = new Map<string, Product>();
+    cloudProducts.forEach((cp) => {
+      cloudMap.set(cp.id, cp);
+    });
+
+    const merged: Product[] = [];
+    const seenIds = new Set<string>();
+
+    // Start with server/default products, applying any cloud overrides or hiding soft-deleted items
+    for (const sp of serverProducts) {
+      seenIds.add(sp.id);
+      const override = cloudMap.get(sp.id);
+      if (override) {
+        if (!override.isDeleted) {
+          merged.push({ ...sp, ...override });
+        }
+      } else if (!sp.isDeleted) {
+        merged.push(sp);
+      }
+    }
+
+    // Append newly created cloud products that don't exist in server/default catalog yet
+    for (const cp of cloudProducts) {
+      if (!seenIds.has(cp.id) && !cp.isDeleted) {
+        merged.push(cp);
+      }
+    }
+
+    return merged;
+  }, [serverProducts, cloudProducts]);
   
   // Firebase Authenticated user state
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
@@ -90,7 +122,7 @@ export default function App() {
   const refreshMenuData = async () => {
     const data = await fetchJsonSafely<Product[]>("/api/menu");
     if (data && Array.isArray(data) && data.length > 0) {
-      setProducts(data);
+      setServerProducts(data);
     }
   };
 
@@ -128,6 +160,10 @@ export default function App() {
     });
 
     // Firestore real-time listeners for persistent sync across cloud
+    const unsubscribeProducts = subscribeToFirestoreProducts((liveProducts) => {
+      setCloudProducts(liveProducts);
+    });
+
     const unsubscribeOrders = subscribeToFirestoreOrders((cloudOrders) => {
       if (cloudOrders && cloudOrders.length > 0) {
         setOrders(cloudOrders);
@@ -149,6 +185,7 @@ export default function App() {
     return () => {
       clearInterval(interval);
       unsubscribeAuth();
+      unsubscribeProducts();
       unsubscribeOrders();
       unsubscribeReviews();
     };
@@ -235,13 +272,6 @@ export default function App() {
       });
       if (response.ok) {
         refreshOrdersData();
-        setActiveToast({
-          id: orderId + "Cancelled",
-          title: "❌ Order Cancelled Successfully",
-          message: `Your order ${orderId} has been successfully cancelled and removed from active preparation queues.`,
-          type: "info",
-          createdAt: new Date().toISOString()
-        });
       }
     } catch (err) {
       console.error("Failed to cancel order status:", err);
@@ -482,10 +512,7 @@ export default function App() {
             reviews={reviews}
             notifications={notifications}
             onDismissNotification={(id) => {
-              const prev = new Set(seenNotificationIds);
-              prev.add(id);
-              setSeenNotificationIds(prev);
-              setActiveToast(null);
+              setNotifications((prev) => prev.filter((n) => n.id !== id));
             }}
             lang={lang}
             products={products}
@@ -539,6 +566,7 @@ export default function App() {
             orders={orders}
             onRefreshOrders={refreshOrdersData}
             onRefreshProducts={refreshMenuData}
+            firebaseUser={firebaseUser}
           />
         )}
 
